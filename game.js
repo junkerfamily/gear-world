@@ -1,6 +1,7 @@
 // Gear World: rendering, input, levels and machines.
 (() => {
-  const W = 960, H = 560, GROUND = 535;
+  const W = 960, H = 560;
+  let GROUND = 535;          // ground line; a level can raise it (the gold mine does)
   const SNAP = 46;            // how close (board px) a drop must be to a peg
   const MOTOR_SPEED = 1.3;    // radians per second
   const TAU = Math.PI * 2;
@@ -185,7 +186,8 @@
     clearTimeout(winTimer);
     showHint = level.hintVisible;
     selectedType = null;
-    machine = { barrels: 0, rot: 0, lastAngle: 0, lift: 0, feed: 0, boards: 0, gauge: 0, blade: 0 };
+    GROUND = level.ground || 535;
+    machine = { barrels: 0, rot: 0, lastAngle: 0, lift: 0, feed: 0, boards: 0, gauge: 0, blade: 0, arrived: false };
     particles = [];
     $('winOverlay').classList.add('hidden');
     $('levelName').textContent = `Level ${level.id}: ${level.name}`;
@@ -256,10 +258,14 @@
   function updateStatus() {
     const el = $('status');
     el.className = 'status';
-    const name = { windmill: 'windmill', oilrig: 'pump jack', clock: 'clock', drawbridge: 'drawbridge winch', carnival: 'rides', sawmill: 'saw' }[level.machine];
+    const name = { windmill: 'windmill', oilrig: 'pump jack', clock: 'clock', drawbridge: 'drawbridge winch', carnival: 'rides', sawmill: 'saw', mine: 'mine winch' }[level.machine];
     if (state === 'win') {
       el.textContent = level.winText;
       el.classList.add('good');
+    } else if (net.blocked.some(Boolean)) {
+      // a gear is stuck against a rock or pipe (it jams the chain if it's connected)
+      el.textContent = level.blockedText || 'Clunk! That gear is hitting something. Try a different size or peg.';
+      el.classList.add('bad');
     } else if (state === 'jammed') {
       el.textContent = net.conflict
         ? 'Jammed! A loop of gears is fighting itself.'
@@ -347,7 +353,7 @@
     const last = levelIdx === LEVELS.length - 1;
     $('winTitle').textContent = last ? 'You beat Gear World!' : 'Level complete!';
     $('winText').textContent = last
-      ? `All ${['zero', 'one', 'two', 'three', 'four', 'five', 'six'][LEVELS.length] || LEVELS.length} machines are running. More levels coming soon!`
+      ? `All ${['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'][LEVELS.length] || LEVELS.length} machines are running. More levels coming soon!`
       : level.winText;
     $('nextBtn').textContent = last ? 'Back to level 1' : 'Next level';
     $('winOverlay').classList.remove('hidden');
@@ -495,6 +501,16 @@
       else machine.lift = Math.max(0, machine.lift - dt * 0.5);
     }
     if (level.machine === 'sawmill') updateSawmill(dt);
+    // gold mine: the winch hauls the cart up the shaft
+    if (level.machine === 'mine') {
+      if (state === 'win') machine.lift = Math.min(1, machine.lift + Math.abs(da) * 0.32);
+      else machine.lift = Math.max(0, machine.lift - dt * 0.4);
+      if (machine.lift >= 1 && !machine.arrived) {
+        machine.arrived = true;
+        goldBurst(MINE.shaftX, MINE.cartTop - 20);
+      }
+      if (machine.lift < 0.9) machine.arrived = false;
+    }
   }
 
   function burst(x, y) {
@@ -508,6 +524,17 @@
     }
   }
 
+  function goldBurst(x, y) {
+    const colors = ['#ffd84a', '#f5b81c', '#fff1a8', '#e09a12'];
+    for (let i = 0; i < 30; i++) {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.2, s = 140 + Math.random() * 200;
+      particles.push({
+        x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+        life: 1 + Math.random() * 0.6, color: colors[i % 4], size: 5 + Math.random() * 4, rot: Math.random() * TAU,
+      });
+    }
+  }
+
   // ---------- Scene drawing ----------
   const THEMES = {
     windmill: { sky: ['#9fd8f5', '#e6f6ff'], hill: '#9ccc6a', hill2: '#86b957', ground: '#6da544', dirt: '#8a6a43' },
@@ -516,6 +543,7 @@
     drawbridge: { sky: ['#9bb7e0', '#f3e7d3'], hill: '#7fa86d', hill2: '#6b955a', ground: '#5f8f45', dirt: '#6e5338' },
     carnival: { sky: ['#b9a7ea', '#ffe3d6'], hill: '#a6cf7c', hill2: '#8fbd66', ground: '#74aa4c', dirt: '#8a6a43' },
     sawmill:  { sky: ['#a8d4e6', '#eef7e8'], hill: '#5f9a5a', hill2: '#4e8649', ground: '#6a9b45', dirt: '#7a5a3a' },
+    mine:     { sky: ['#8fc3e8', '#f6e7c4'], hill: '#b9a27a', hill2: '#a68d63', ground: '#8c9a4e', dirt: '#7a5634' },
   };
 
   function drawBackground(t) {
@@ -1550,6 +1578,305 @@
     ctx.fillText(`Boards: ${machine.boards}`, x0 + 124, y0 + 77);
   }
 
+  // Gold mine: a cutaway of the ground. The target gear is the winch drum on the
+  // surface; its cable runs over the sheave wheel on the headframe and down the
+  // shaft to a cart of gold, which rises while the winch turns.
+  const MINE = { shaftX: 742, shaftW: 64, sheave: { x: 728, y: 54 }, cartTop: 262, cartBottom: 488, floor: 528 };
+
+  function drawMineBack(t) {
+    const { shaftX, shaftW, sheave, floor } = MINE;
+    // earth layers
+    const bands = ['#7a5634', '#6c4a2c', '#5f4126', '#523820'];
+    bands.forEach((c, i) => {
+      const y0 = GROUND + 6 + i * (H - GROUND) / bands.length;
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for (let x = 0; x <= W; x += 24) ctx.lineTo(x, y0 + Math.sin(x / 70 + i * 2) * 6);
+      ctx.lineTo(W, H);
+      ctx.fill();
+    });
+    // the dug-out mine: a dark cavern the gears can sit in
+    ctx.fillStyle = 'rgba(30,20,12,0.35)';
+    ctx.beginPath();
+    ctx.moveTo(40, floor + 8);
+    ctx.bezierCurveTo(20, GROUND + 80, 120, GROUND + 22, 260, GROUND + 30);
+    ctx.bezierCurveTo(420, GROUND + 40, 560, GROUND + 16, shaftX - shaftW / 2, GROUND + 26);
+    ctx.lineTo(shaftX - shaftW / 2, floor + 8);
+    ctx.closePath();
+    ctx.fill();
+    // little stones and gold flecks in the walls
+    for (let i = 0; i < 46; i++) {
+      const x = (i * 211) % W, y = GROUND + 18 + ((i * 97) % (H - GROUND - 24));
+      ctx.beginPath();
+      if (i % 5 === 0) {
+        const tw = 0.6 + 0.4 * Math.sin(t * 3 + i);
+        ctx.fillStyle = `rgba(255,214,74,${tw})`;
+        ctx.arc(x, y, 3, 0, TAU);
+      } else {
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
+        ctx.ellipse(x, y, 7, 4, i, 0, TAU);
+      }
+      ctx.fill();
+    }
+    // timber props along the cavern
+    ctx.fillStyle = '#8a5a2b';
+    ctx.strokeStyle = '#4e3017';
+    ctx.lineWidth = 2;
+    [70, 660].forEach((x) => {
+      ctx.fillRect(x - 6, GROUND + 60, 12, floor - GROUND - 52);
+      ctx.strokeRect(x - 6, GROUND + 60, 12, floor - GROUND - 52);
+    });
+    // lantern
+    const lx = 660, ly = GROUND + 74;
+    ctx.beginPath();
+    ctx.arc(lx, ly + 12, 26, 0, TAU);
+    ctx.fillStyle = `rgba(255,214,120,${0.18 + 0.05 * Math.sin(t * 5)})`;
+    ctx.fill();
+    ctx.fillStyle = '#ffcf5a';
+    roundRect(lx - 7, ly + 4, 14, 16, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#3a2a14';
+    ctx.stroke();
+    // shaft
+    ctx.fillStyle = '#2a1c10';
+    ctx.fillRect(shaftX - shaftW / 2, GROUND - 2, shaftW, floor - GROUND + 10);
+    ctx.strokeStyle = '#8a5a2b';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(shaftX - shaftW / 2, GROUND); ctx.lineTo(shaftX - shaftW / 2, floor + 8);
+    ctx.moveTo(shaftX + shaftW / 2, GROUND); ctx.lineTo(shaftX + shaftW / 2, floor + 8);
+    ctx.stroke();
+    ctx.lineWidth = 3;
+    for (let y = GROUND + 40; y < floor; y += 48) {
+      ctx.beginPath(); ctx.moveTo(shaftX - shaftW / 2, y); ctx.lineTo(shaftX + shaftW / 2, y); ctx.stroke();
+    }
+    // tunnel floor at the bottom
+    ctx.fillStyle = '#3d2918';
+    ctx.fillRect(0, floor + 8, W, H - floor - 8);
+    // gold heap waiting at the far end of the tunnel
+    ctx.fillStyle = '#e0a526';
+    ctx.beginPath();
+    ctx.moveTo(840, floor + 8);
+    ctx.quadraticCurveTo(880, floor - 40, 930, floor + 8);
+    ctx.fill();
+    for (let i = 0; i < 7; i++) {
+      ctx.beginPath();
+      ctx.arc(852 + i * 11, floor - 4 - Math.sin(i / 6 * Math.PI) * 18, 6, 0, TAU);
+      ctx.fillStyle = i % 2 ? '#ffd84a' : '#f5b81c';
+      ctx.fill();
+    }
+
+    // headframe over the shaft
+    const legL = shaftX - shaftW / 2 - 18, legR = shaftX + shaftW / 2 + 18;
+    ctx.strokeStyle = '#5b3a1e';
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(legL, GROUND); ctx.lineTo(sheave.x - 6, sheave.y + 14);
+    ctx.moveTo(legR, GROUND); ctx.lineTo(sheave.x + 10, sheave.y + 14);
+    // back strut leaning toward the winch
+    ctx.moveTo(sheave.x - 4, sheave.y + 16); ctx.lineTo(targetG.x + 58, GROUND);
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let k = 1; k <= 3; k++) {
+      const f = k / 4, y = GROUND + (sheave.y + 14 - GROUND) * f;
+      const xl = legL + (sheave.x - 6 - legL) * f, xr = legR + (sheave.x + 10 - legR) * f;
+      ctx.moveTo(xl, y); ctx.lineTo(xr, y);
+    }
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    // winch house behind the target gear
+    ctx.fillStyle = '#b5503a';
+    ctx.fillRect(targetG.x - 56, targetG.y + 6, 112, GROUND - targetG.y - 6);
+    ctx.strokeStyle = '#6e2c1f';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(targetG.x - 56, targetG.y + 6, 112, GROUND - targetG.y - 6);
+    ctx.beginPath();
+    ctx.arc(targetG.x, targetG.y, 54, 0, TAU);
+    ctx.fillStyle = 'rgba(60,40,25,0.5)';
+    ctx.fill();
+    // sign
+    ctx.fillStyle = '#f2d16b';
+    roundRect(shaftX + shaftW / 2 + 26, GROUND - 46, 92, 24, 5);
+    ctx.fill();
+    ctx.fillStyle = '#3d2f10';
+    ctx.font = '600 13px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('GOLD MINE', shaftX + shaftW / 2 + 72, GROUND - 33.5);
+    ctx.fillStyle = '#5b3a1e';
+    ctx.fillRect(shaftX + shaftW / 2 + 68, GROUND - 22, 6, 22);
+  }
+
+  // Rocks, pipes and tracks from the level's obstacle list.
+  function drawObstacles() {
+    for (const o of level.obstacles || []) {
+      if (o.kind === 'track') drawTrack(o);
+      else if (o.kind === 'pipe') drawPipe(o);
+      else drawRock(o);
+    }
+  }
+
+  function drawRock(o) {
+    const big = o.kind === 'boulder';
+    const n = 9;
+    ctx.save();
+    ctx.translate(o.x, o.y);
+    ctx.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const a = i / n * TAU, rr = o.r * (0.94 + 0.08 * Math.sin(i * 2.7 + o.x));
+      const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = big ? '#9a9890' : '#7d7368';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = big ? '#55534d' : '#463e35';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    // highlight and cracks
+    ctx.beginPath();
+    ctx.ellipse(-o.r * 0.3, -o.r * 0.38, o.r * 0.35, o.r * 0.16, -0.4, 0, TAU);
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(o.r * 0.15, -o.r * 0.1); ctx.lineTo(o.r * 0.35, o.r * 0.2); ctx.lineTo(o.r * 0.25, o.r * 0.5);
+    ctx.moveTo(-o.r * 0.4, o.r * 0.25); ctx.lineTo(-o.r * 0.15, o.r * 0.4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawPipe(o) {
+    const vertical = o.h >= o.w;
+    ctx.fillStyle = '#6f8796';
+    ctx.strokeStyle = '#34444e';
+    ctx.lineWidth = 2;
+    ctx.fillRect(o.x, o.y, o.w, o.h);
+    ctx.strokeRect(o.x, o.y, o.w, o.h);
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    if (vertical) ctx.fillRect(o.x + 3, o.y, 3, o.h); else ctx.fillRect(o.x, o.y + 3, o.w, 3);
+    // flanges
+    ctx.fillStyle = '#4f6370';
+    const len = vertical ? o.h : o.w;
+    for (let d = 24; d < len - 8; d += 48) {
+      if (vertical) ctx.fillRect(o.x - 3, o.y + d, o.w + 6, 6);
+      else ctx.fillRect(o.x + d, o.y - 3, 6, o.h + 6);
+    }
+    // flange at the start, cap with a valve wheel at the end
+    ctx.fillStyle = '#4f6370';
+    if (vertical) ctx.fillRect(o.x - 4, o.y - 2, o.w + 8, 8);
+    else ctx.fillRect(o.x - 2, o.y - 4, 8, o.h + 8);
+    const ex = vertical ? o.x + o.w / 2 : o.x + o.w, ey = vertical ? o.y + o.h : o.y + o.h / 2;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 9, 0, TAU);
+    ctx.fillStyle = '#c0392b';
+    ctx.fill();
+    ctx.strokeStyle = '#7d241b';
+    ctx.stroke();
+  }
+
+  function drawTrack(o) {
+    // sleepers then two rails along the top edge of the obstacle
+    ctx.fillStyle = '#6b4423';
+    for (let x = o.x + 6; x < o.x + o.w - 6; x += 22) ctx.fillRect(x, o.y + 2, 10, o.h + 6);
+    ctx.fillStyle = '#9aa4ad';
+    ctx.fillRect(o.x, o.y, o.w, 4);
+    ctx.fillStyle = '#5f6870';
+    ctx.fillRect(o.x, o.y + 4, o.w, 2);
+    ctx.fillStyle = '#9aa4ad';
+    ctx.fillRect(o.x, o.y + o.h - 2, o.w, 3);
+  }
+
+  function drawMineFront(t) {
+    const { shaftX, sheave, cartTop, cartBottom } = MINE;
+    const cy = cartBottom + (cartTop - cartBottom) * machine.lift;
+    const ropeX = shaftX;
+    // cable: winch drum -> over the sheave -> down to the cart
+    ctx.strokeStyle = '#2f2f2f';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(targetG.x + 10, targetG.y - 12);
+    ctx.lineTo(sheave.x - 12, sheave.y - 6);
+    ctx.arc(sheave.x, sheave.y, 14, Math.PI + 0.5, 0);
+    ctx.lineTo(ropeX, cy - 30);
+    ctx.stroke();
+    // sheave wheel (spins with the winch)
+    ctx.save();
+    ctx.translate(sheave.x, sheave.y);
+    ctx.rotate(targetG.angle * 1.6);
+    ctx.beginPath();
+    ctx.arc(0, 0, 16, 0, TAU);
+    ctx.fillStyle = '#5a636d';
+    ctx.fill();
+    ctx.strokeStyle = '#2f3740';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) { ctx.moveTo(0, 0); ctx.lineTo(Math.cos(k * Math.PI / 2) * 13, Math.sin(k * Math.PI / 2) * 13); }
+    ctx.stroke();
+    ctx.restore();
+    drawBolt(ctx, sheave.x, sheave.y, 4);
+    // winch drum on the target gear
+    ctx.beginPath();
+    ctx.arc(targetG.x, targetG.y, 15, 0, TAU);
+    ctx.fillStyle = '#5a4630';
+    ctx.fill();
+    drawBolt(ctx, targetG.x, targetG.y, 5);
+    // cart: hook, body, gold, wheels
+    ctx.strokeStyle = '#2f2f2f';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ropeX, cy - 30); ctx.lineTo(ropeX - 18, cy - 12); ctx.moveTo(ropeX, cy - 30); ctx.lineTo(ropeX + 18, cy - 12);
+    ctx.stroke();
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      ctx.arc(ropeX - 17 + i * 7, cy - 13 - Math.sin(i / 5 * Math.PI) * 8, 6, 0, TAU);
+      ctx.fillStyle = i % 2 ? '#ffd84a' : '#f5b81c';
+      ctx.fill();
+    }
+    ctx.fillStyle = '#7a8590';
+    ctx.strokeStyle = '#3d444b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ropeX - 26, cy - 14); ctx.lineTo(ropeX + 26, cy - 14);
+    ctx.lineTo(ropeX + 20, cy + 12); ctx.lineTo(ropeX - 20, cy + 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#c0392b';
+    ctx.fillRect(ropeX - 24, cy - 8, 48, 5);
+    [-12, 12].forEach((dx) => {
+      ctx.beginPath();
+      ctx.arc(ropeX + dx, cy + 14, 6, 0, TAU);
+      ctx.fillStyle = '#2b2b2b';
+      ctx.fill();
+      drawBolt(ctx, ropeX + dx, cy + 14, 2);
+    });
+    // sparkle once the gold reaches the surface
+    if (machine.lift >= 1) {
+      ctx.fillStyle = '#fff6c2';
+      for (let k = 0; k < 3; k++) {
+        const a = t * 2 + k * 2.1, sx = ropeX + Math.cos(a) * 30, sy = cy - 26 + Math.sin(a) * 10;
+        star(sx, sy, 4 + Math.sin(t * 6 + k) * 2);
+      }
+    }
+  }
+
+  function star(x, y, r) {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4, rr = i % 2 ? r * 0.35 : r;
+      ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
   function hand(x, y, a, len, w, color) {
     ctx.save();
     ctx.translate(x, y);
@@ -1620,7 +1947,7 @@
         x += Math.sin(t * 70 + i) * 1.5;
         y += Math.cos(t * 63 + i) * 1.5;
       }
-      if (net.overlap[i]) outline = '#d64545';
+      if (net.overlap[i] || net.blocked[i]) outline = '#d64545';
       else if (state === 'wrongdir' && evalRes.wrong.some((k) => evalRes.targets[k] === i)) outline = '#d64545';
       else if (state === 'tooslow' && evalRes.slow.some((k) => evalRes.targets[k] === i)) outline = '#d64545';
       else if (state === 'win' && i > 0 && evalRes.targets.includes(i)) outline = '#2f9e55';
@@ -1639,7 +1966,7 @@
       const [x, y] = level.pegs[peg];
       // preview: would it mesh or collide?
       const others = netGears.filter((g) => !(g.peg === peg && g !== motorG && !targetGs.includes(g)));
-      let collide = false, mesh = false;
+      let collide = hitsObstacle(x, y, t.r, level.obstacles), mesh = false;
       for (const g of others) {
         const d = Math.hypot(g.x - x, g.y - y), s = g.r + t.r;
         if (d < s - MESH_TOL) collide = true;
@@ -1676,6 +2003,8 @@
     if (level.machine === 'drawbridge') drawDrawbridgeBack(t);
     if (level.machine === 'carnival') drawCarnivalBack(t);
     if (level.machine === 'sawmill') drawSawmillBack(t);
+    if (level.machine === 'mine') drawMineBack(t);
+    drawObstacles();
     drawMotor(t);
     if (level.machine === 'windmill') drawWindmillBlades();
     drawPegs(t);
@@ -1684,6 +2013,7 @@
     if (level.machine === 'drawbridge') drawDrawbridgeFront();
     if (level.machine === 'carnival') drawCarnivalFront(t);
     if (level.machine === 'sawmill') drawSawmillFront();
+    if (level.machine === 'mine') drawMineFront(t);
     drawDragGhost();
     drawParticles(dt);
   }

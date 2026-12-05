@@ -12,12 +12,34 @@
   // How close (in px) two gears' edges must be to count as meshed.
   const MESH_TOL = 4;
 
+  // Teeth stick out this far past a gear's radius.
+  const TOOTH = 4;
+
+  // Obstacles (rocks, pipes, tracks) are circles {x, y, r} or rectangles {x, y, w, h}.
+  // A gear is blocked when its teeth would reach into one.
+  function hitsObstacle(x, y, r, obstacles) {
+    if (!obstacles) return false;
+    const reach = r + TOOTH;
+    for (const o of obstacles) {
+      if (o.r != null) {
+        if (Math.hypot(x - o.x, y - o.y) < reach + o.r) return true;
+      } else {
+        const dx = Math.max(o.x - x, 0, x - (o.x + o.w));
+        const dy = Math.max(o.y - y, 0, y - (o.y + o.h));
+        if (Math.hypot(dx, dy) < reach) return true;
+      }
+    }
+    return false;
+  }
+
   // gears[0] is the motor, gears[1] is the machine's gear. Each gear: {x, y, r}.
   // Returns which gears turn, how fast/which way, and whether anything is jammed.
-  function computeNetwork(gears) {
+  // A gear stuck against an obstacle can't turn, so it jams the chain like an overlap.
+  function computeNetwork(gears, obstacles) {
     const n = gears.length;
     const adj = Array.from({ length: n }, () => []);
     const overlap = new Array(n).fill(false);
+    const blocked = gears.map((g, i) => i > 1 && hitsObstacle(g.x, g.y, g.r, obstacles));
 
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
@@ -56,8 +78,9 @@
     }
 
     const overlapInChain = order.some((i) => overlap[i]);
-    const jammed = conflict || overlapInChain;
-    return { adj, overlap, speed, parent, order, connected, jammed, conflict, overlapInChain };
+    const blockedInChain = order.some((i) => blocked[i]);
+    const jammed = conflict || overlapInChain || blockedInChain;
+    return { adj, overlap, blocked, speed, parent, order, connected, jammed, conflict, overlapInChain, blockedInChain };
   }
 
   // A level's fixed machine gears, in order: gears[1..n]. Levels have one
@@ -101,7 +124,7 @@
     return { state, net, targets, target: targets[0], wrong, slow, missing };
   }
 
-  const api = { GEAR_TYPES, TYPE_ORDER, MESH_TOL, computeNetwork, levelTargets, targetIndex, evaluate };
+  const api = { GEAR_TYPES, TYPE_ORDER, MESH_TOL, TOOTH, hitsObstacle, computeNetwork, levelTargets, targetIndex, evaluate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

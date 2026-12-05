@@ -107,6 +107,33 @@
       hintVisible: true,
       requireDir: 0,
     },
+    {
+      id: 7,
+      name: 'The Gold Mine',
+      machine: 'mine',
+      objective: 'Haul the gold up the mine shaft! Rocks and pipes are in the way, so find a route around them.',
+      winText: 'Gold! The cart is up and loaded.',
+      blockedText: 'Clunk! That gear is scraping a rock. Try a smaller gear or another peg.',
+      ground: 300,
+      motor: { x: 115, y: 215 },
+      target: { x: 580, y: 195 },
+      // A gear whose teeth touch an obstacle can't turn: it shows red and jams the chain.
+      obstacles: [
+        { kind: 'boulder', x: 326, y: 242, r: 54 },
+        { kind: 'rock', x: 412, y: 465, r: 38 },
+        { kind: 'pipe', x: 522, y: 358, w: 16, h: 60 },
+        { kind: 'track', x: 100, y: 515, w: 545, h: 8 },
+      ],
+      pegs: [
+        [204, 271], [270, 333], [343, 349], [447, 336], [460, 202],
+        [335, 415], [470, 419], [552, 312], [397, 297], [501, 286],
+        [203, 196], [270, 96], [390, 157], [505, 122],
+      ],
+      inventory: { red: 2, yellow: 2, blue: 2, green: 2 },
+      needed: { red: 1, yellow: 1, blue: 2, green: 1 },
+      hintVisible: true,
+      requireDir: 0,
+    },
   ];
 
   if (typeof module !== 'undefined' && module.exports) module.exports = LEVELS;
