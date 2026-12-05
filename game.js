@@ -163,6 +163,8 @@
   let placed = [];          // gears on pegs: {peg, type, x, y, r, teeth, angle, offset}
   let netGears = [];        // [motor, ...targets, ...placed] matching `net` indices
   let net = null;
+  let tIdx = 1;             // index of the machine's gear in netGears (-1 if none yet)
+  let machineG = null;      // the machine's gear (fixed target, or the gear on `targetPeg`)
   let state = 'disconnected';
   let evalRes = { wrong: [], missing: [] };
   let won = false, overlayShown = false, winTimer = null;
@@ -177,13 +179,13 @@
     level = LEVELS[idx];
     motorG = { x: level.motor.x, y: level.motor.y, r: 45, teeth: 18, angle: 0, offset: 0 };
     targetGs = levelTargets(level).map((t) => ({ x: t.x, y: t.y, r: 45, teeth: 18, angle: 0, offset: null }));
-    targetG = targetGs[0];
+    targetG = targetGs[0] || null;  // null on `targetPeg` levels: the player places the machine's gear
     placed = [];
     won = false; overlayShown = false;
     clearTimeout(winTimer);
     showHint = level.hintVisible;
     selectedType = null;
-    machine = { barrels: 0, rot: 0, lastAngle: 0, lift: 0 };
+    machine = { barrels: 0, rot: 0, lastAngle: 0, lift: 0, feed: 0, boards: 0, gauge: 0, blade: 0 };
     particles = [];
     $('winOverlay').classList.add('hidden');
     $('levelName').textContent = `Level ${level.id}: ${level.name}`;
@@ -223,17 +225,21 @@
     evalRes = res;
     net = res.net;
     state = res.state;
+    tIdx = res.target;
+    const prevMachine = machineG;
+    machineG = tIdx >= 0 ? netGears[tIdx] : null;
+    if (machineG !== prevMachine) machine.lastAngle = machineG ? machineG.angle : 0;
     netGears.forEach((g, i) => { if (!net.connected[i] && i !== 0) g.offset = null; });
 
     if (state !== prevState) {
       if (state === 'jammed') sfx.jam();
-      if (state === 'wrongdir') sfx.wrong();
+      if (state === 'wrongdir' || state === 'tooslow') sfx.wrong();
     }
 
     if (state === 'win' && !won) {
       won = true;
       sfx.win();
-      targetGs.forEach((g) => burst(g.x, g.y));
+      evalRes.targets.forEach((i) => { if (i >= 0) burst(netGears[i].x, netGears[i].y); });
       if (!progress.done.includes(level.id)) progress.done.push(level.id);
       progress.unlocked = Math.max(progress.unlocked, Math.min(LEVELS.length, level.id + 1));
       saveProgress();
@@ -250,7 +256,7 @@
   function updateStatus() {
     const el = $('status');
     el.className = 'status';
-    const name = { windmill: 'windmill', oilrig: 'pump jack', clock: 'clock', drawbridge: 'drawbridge winch', carnival: 'rides' }[level.machine];
+    const name = { windmill: 'windmill', oilrig: 'pump jack', clock: 'clock', drawbridge: 'drawbridge winch', carnival: 'rides', sawmill: 'saw' }[level.machine];
     if (state === 'win') {
       el.textContent = level.winText;
       el.classList.add('good');
@@ -264,6 +270,9 @@
       el.textContent = (wrong.length === 1 && wrong[0] && wrong[0].wrongText)
         || level.wrongText || 'Wrong way! The clock is running backwards. Try a different route.';
       el.classList.add('bad');
+    } else if (state === 'tooslow') {
+      el.textContent = level.slowText || 'Too slow! Try a smaller gear on the machine.';
+      el.classList.add('bad');
     } else if (placed.length === 0) {
       el.textContent = 'Drag gears from the toolbox onto the pegs.';
     } else if (level.targets && evalRes.missing.length < level.targets.length) {
@@ -272,6 +281,8 @@
     } else if (level.targets) {
       const names = level.targets.map((t) => t.name).join(' and the ');
       el.textContent = `Keep going! The motor isn't connected to the ${names} yet.`;
+    } else if (tIdx < 0) {
+      el.textContent = `The ${name} needs a gear of its own. Put one on the ${name}'s axle peg.`;
     } else {
       el.textContent = `Keep going! The motor isn't connected to the ${name} yet.`;
     }
@@ -472,8 +483,8 @@
       g.angle = ideal + g.offset;
     }
     // oil barrels counter
-    const da = targetG.angle - machine.lastAngle;
-    machine.lastAngle = targetG.angle;
+    const da = machineG ? machineG.angle - machine.lastAngle : 0;
+    machine.lastAngle = machineG ? machineG.angle : 0;
     if (level.machine === 'oilrig' && state === 'win') {
       machine.rot += Math.abs(da);
       machine.barrels = Math.floor(machine.rot / TAU);
@@ -483,6 +494,7 @@
       if (state === 'win') machine.lift = Math.min(1, machine.lift + Math.abs(da) * 0.3);
       else machine.lift = Math.max(0, machine.lift - dt * 0.5);
     }
+    if (level.machine === 'sawmill') updateSawmill(dt);
   }
 
   function burst(x, y) {
@@ -503,6 +515,7 @@
     clock:    { sky: ['#a9c6ea', '#e9f1fb'], hill: '#9fb2c9', hill2: '#8a9db6', ground: '#a9a39a', dirt: '#7c766c' },
     drawbridge: { sky: ['#9bb7e0', '#f3e7d3'], hill: '#7fa86d', hill2: '#6b955a', ground: '#5f8f45', dirt: '#6e5338' },
     carnival: { sky: ['#b9a7ea', '#ffe3d6'], hill: '#a6cf7c', hill2: '#8fbd66', ground: '#74aa4c', dirt: '#8a6a43' },
+    sawmill:  { sky: ['#a8d4e6', '#eef7e8'], hill: '#5f9a5a', hill2: '#4e8649', ground: '#6a9b45', dirt: '#7a5a3a' },
   };
 
   function drawBackground(t) {
@@ -1268,6 +1281,275 @@
     ctx.restore();
   }
 
+  // Sawmill: the player's gear on the saw axle (targetPeg) turns a pulley; a belt
+  // drives the blade. The log only feeds into the blade when the saw is fast enough.
+  const SM = {
+    blade: { x: 830, y: 440, r: 66 }, table: 458, tableL: 660,
+    logLen: 110, logH: 36, start: 915, touch: 897, done: 654,
+    pulley: 2.5,          // blade turns this many times per turn of the saw gear
+    rpmPerSpeed: 40,      // the motor turns at 40 rpm
+    gaugeMax: 80,
+  };
+
+  function sawRpm() {
+    if (!machineG || net.jammed || !net.connected[tIdx]) return 0;
+    return Math.abs(net.speed[tIdx]) * SM.rpmPerSpeed;
+  }
+
+  function updateSawmill(dt) {
+    machine.gauge += (sawRpm() - machine.gauge) * Math.min(1, dt * 4);
+    if (machineG && net.connected[tIdx]) machine.blade = machineG.angle * SM.pulley;
+    let L = SM.start - machine.feed;
+    if (state === 'win') {
+      machine.feed += 40 * dt;
+      L = SM.start - machine.feed;
+      // sawdust while the blade is in the log
+      const b = SM.blade;
+      if (L < SM.touch && L + SM.logLen > b.x - b.r) {
+        for (let k = 0; k < 2; k++) {
+          particles.push({
+            x: b.x + 58 + Math.random() * 8, y: SM.table - 22 - Math.random() * 14,
+            vx: 30 + Math.random() * 120, vy: -80 - Math.random() * 120,
+            life: 0.5 + Math.random() * 0.4, color: Math.random() < 0.5 ? '#e8c98a' : '#c99a55',
+            size: 3 + Math.random() * 3, rot: Math.random() * TAU,
+          });
+        }
+      }
+      if (L < SM.done) { machine.boards++; machine.feed = SM.start - 975; }
+    } else if (state === 'tooslow' && L > SM.touch) {
+      // creeps up to the blade, then stalls
+      machine.feed = Math.min(SM.start - SM.touch, machine.feed + 20 * dt);
+    }
+  }
+
+  function drawAxlePegMarker(x, y, t) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, 34, 0, TAU);
+    ctx.strokeStyle = 'rgba(138,90,43,0.9)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 5]);
+    ctx.lineDashOffset = -t * 12;
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = '#f2d16b';
+    roundRect(x - 40, y - 62, 80, 20, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#8a5a2b';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#3d2f10';
+    ctx.font = '600 12px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SAW GEAR', x, y - 51.5);
+  }
+
+  function drawSawmillBack(t) {
+    const S = { x: level.pegs[level.targetPeg][0], y: level.pegs[level.targetPeg][1] };
+    const b = SM.blade;
+    const left = 715, right = 945, top = 214;
+    // shed
+    ctx.fillStyle = '#b5824f';
+    ctx.fillRect(left, top, right - left, GROUND - top);
+    ctx.strokeStyle = 'rgba(94,58,28,0.45)';
+    ctx.lineWidth = 2;
+    for (let x = left + 23; x < right; x += 23) {
+      ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, GROUND); ctx.stroke();
+    }
+    ctx.strokeStyle = '#6b4423';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(left, top, right - left, GROUND - top);
+    // roof + sign
+    ctx.beginPath();
+    ctx.moveTo(left - 22, top + 6); ctx.lineTo((left + right) / 2, 130); ctx.lineTo(right + 22, top + 6);
+    ctx.closePath();
+    ctx.fillStyle = '#8c3b2a';
+    ctx.fill();
+    ctx.strokeStyle = '#5a2216';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#f4e4c1';
+    roundRect(775, 176, 110, 26, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#6b4423';
+    ctx.stroke();
+    ctx.fillStyle = '#5a3418';
+    ctx.font = '700 15px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SAWMILL', 830, 190);
+    // window
+    ctx.fillStyle = '#5b7fa3';
+    ctx.fillRect(860, 256, 50, 40);
+    ctx.strokeStyle = '#6b4423';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(860, 256, 50, 40);
+    ctx.beginPath(); ctx.moveTo(885, 256); ctx.lineTo(885, 296); ctx.moveTo(860, 276); ctx.lineTo(910, 276); ctx.stroke();
+    // sawdust heap under the table grows with each board
+    const heap = Math.min(30, 8 + machine.boards * 4);
+    ctx.fillStyle = '#e3c58f';
+    ctx.beginPath();
+    ctx.ellipse(b.x + 20, GROUND, 60, heap, 0, Math.PI, TAU);
+    ctx.fill();
+    // arm holding the saw axle
+    ctx.fillStyle = '#7a5230';
+    ctx.fillRect(S.x, S.y - 8, left - S.x + 4, 16);
+    ctx.strokeStyle = '#4e321a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(S.x, S.y - 8, left - S.x + 4, 16);
+    // belt from the saw-gear pulley to the blade pulley
+    const dx = b.x - S.x, dy = b.y - S.y, d = Math.hypot(dx, dy);
+    const nx = -dy / d, ny = dx / d, rA = 20, rB = 9;
+    ctx.save();
+    ctx.strokeStyle = '#2f2a26';
+    ctx.lineWidth = 5;
+    ctx.setLineDash([10, 6]);
+    ctx.lineDashOffset = -(machine.blade || 0) * rB;
+    ctx.beginPath();
+    ctx.moveTo(S.x + nx * rA, S.y + ny * rA); ctx.lineTo(b.x + nx * rB, b.y + ny * rB);
+    ctx.moveTo(b.x - nx * rB, b.y - ny * rB); ctx.lineTo(S.x - nx * rA, S.y - ny * rA);
+    ctx.stroke();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(S.x, S.y, rA + 2, 0, TAU);
+    ctx.fillStyle = '#4a4f55';
+    ctx.fill();
+    // log on its carriage
+    const L = SM.start - machine.feed;
+    const ly = SM.table - SM.logH;
+    const alpha = Math.max(0, Math.min(1, (L - SM.done) / 40));
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#8b5a2b';
+    roundRect(L, ly, SM.logLen, SM.logH, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#5a3418';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(60,35,15,0.45)';
+    ctx.lineWidth = 1.5;
+    for (let k = 0; k < 4; k++) {
+      const x = L + 14 + k * 26;
+      ctx.beginPath(); ctx.moveTo(x, ly + 7); ctx.lineTo(x + 14, ly + 7); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x + 8, ly + SM.logH - 8); ctx.lineTo(x + 20, ly + SM.logH - 8); ctx.stroke();
+    }
+    // end grain
+    ctx.beginPath();
+    ctx.ellipse(L + SM.logLen - 6, ly + SM.logH / 2, 8, SM.logH / 2 - 1, 0, 0, TAU);
+    ctx.fillStyle = '#e0b878';
+    ctx.fill();
+    ctx.strokeStyle = '#a8763c';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(L + SM.logLen - 6, ly + SM.logH / 2, 4, 8, 0, 0, TAU);
+    ctx.stroke();
+    // the cut: everything that has passed the blade is split in two
+    const cutEnd = Math.min(L + SM.logLen, SM.touch);
+    if (cutEnd > L) {
+      ctx.strokeStyle = '#3a2210';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(L, ly + SM.logH / 2); ctx.lineTo(cutEnd, ly + SM.logH / 2); ctx.stroke();
+    }
+    ctx.restore();
+    // blade (only the part above the table shows)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(b.x - b.r - 10, b.y - b.r - 10, b.r * 2 + 20, SM.table - (b.y - b.r - 10));
+    ctx.clip();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(machine.blade || 0);
+    ctx.beginPath();
+    const teeth = 28;
+    for (let k = 0; k < teeth; k++) {
+      const a = k * TAU / teeth, a2 = (k + 0.6) * TAU / teeth;
+      ctx.lineTo(Math.cos(a) * (b.r - 7), Math.sin(a) * (b.r - 7));
+      ctx.lineTo(Math.cos(a2) * b.r, Math.sin(a2) * b.r);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#cfd6dc';
+    ctx.fill();
+    ctx.strokeStyle = '#6d7680';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, b.r - 18, 0, TAU);
+    ctx.strokeStyle = 'rgba(109,118,128,0.5)';
+    ctx.stroke();
+    for (let k = 0; k < 3; k++) {
+      const a = k * TAU / 3;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 26, Math.sin(a) * 26, 6, 0, TAU);
+      ctx.fillStyle = '#9aa3ab';
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 11, 0, TAU);
+    ctx.fillStyle = '#4a4f55';
+    ctx.fill();
+    drawBolt(ctx, b.x, b.y, 4);
+    // table
+    ctx.fillStyle = '#7a5230';
+    ctx.fillRect(SM.tableL, SM.table, W - SM.tableL, 14);
+    ctx.strokeStyle = '#4e321a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(SM.tableL, SM.table, W - SM.tableL + 2, 14);
+    ctx.fillStyle = '#5e3d22';
+    [SM.tableL + 14, 935].forEach((x) => ctx.fillRect(x, SM.table + 14, 12, GROUND - SM.table - 14));
+  }
+
+  function drawSawmillFront() {
+    // speed meter
+    const x0 = W - 228, y0 = 14, w = 210, h = 92;
+    ctx.fillStyle = 'rgba(255,250,240,0.92)';
+    roundRect(x0, y0, w, h, 12);
+    ctx.fill();
+    ctx.strokeStyle = '#b8863b';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    const cx = x0 + 62, cy = y0 + 76, r = 50;
+    const need = level.minSpeed * SM.rpmPerSpeed;
+    const ang = (rpm) => Math.PI + Math.min(1, rpm / SM.gaugeMax) * Math.PI;
+    ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.arc(cx, cy, r, ang(0), ang(need)); ctx.strokeStyle = '#f0b9a0'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, r, ang(need), ang(SM.gaugeMax)); ctx.strokeStyle = '#8fd19e'; ctx.stroke();
+    // target mark
+    const ta = ang(need);
+    ctx.strokeStyle = '#2f9e55';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(ta) * (r - 10), cy + Math.sin(ta) * (r - 10));
+    ctx.lineTo(cx + Math.cos(ta) * (r + 10), cy + Math.sin(ta) * (r + 10));
+    ctx.stroke();
+    // needle
+    const fast = machine.gauge >= need - 0.5;
+    const na = ang(machine.gauge);
+    ctx.strokeStyle = '#3b2f22';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(na) * (r - 8), cy + Math.sin(na) * (r - 8));
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    drawBolt(ctx, cx, cy, 5);
+    // readout
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7a6a55';
+    ctx.font = '600 12px Fredoka, sans-serif';
+    ctx.fillText('SAW SPEED', x0 + 124, y0 + 18);
+    ctx.fillStyle = fast && sawRpm() > 0 ? '#2f9e55' : '#3b2f22';
+    ctx.font = '700 20px Fredoka, sans-serif';
+    ctx.fillText(`${Math.round(machine.gauge)} rpm`, x0 + 124, y0 + 40);
+    ctx.fillStyle = '#7a6a55';
+    ctx.font = '600 12px Fredoka, sans-serif';
+    ctx.fillText(`Need ${need}+`, x0 + 124, y0 + 60);
+    ctx.fillText(`Boards: ${machine.boards}`, x0 + 124, y0 + 77);
+  }
+
   function hand(x, y, a, len, w, color) {
     ctx.save();
     ctx.translate(x, y);
@@ -1308,6 +1590,7 @@
     const highlight = selectedType || (drag && drag.moved);
     level.pegs.forEach(([x, y], i) => {
       if (occupied.has(i)) return;
+      if (i === level.targetPeg) drawAxlePegMarker(x, y, t);
       if (highlight) {
         ctx.beginPath();
         ctx.arc(x, y, 16 + Math.sin(t * 5) * 3, 0, TAU);
@@ -1338,12 +1621,13 @@
         y += Math.cos(t * 63 + i) * 1.5;
       }
       if (net.overlap[i]) outline = '#d64545';
-      else if (state === 'wrongdir' && evalRes.wrong.includes(i - 1)) outline = '#d64545';
-      else if (state === 'win' && i >= 1 && i <= targetGs.length) outline = '#2f9e55';
+      else if (state === 'wrongdir' && evalRes.wrong.some((k) => evalRes.targets[k] === i)) outline = '#d64545';
+      else if (state === 'tooslow' && evalRes.slow.some((k) => evalRes.targets[k] === i)) outline = '#d64545';
+      else if (state === 'win' && i > 0 && evalRes.targets.includes(i)) outline = '#2f9e55';
       drawGear(ctx, x, y, styleOf(g), g.angle, { outline });
     });
     if (!net.jammed) {
-      netGears.forEach((g, i) => { if (net.connected[i] && i <= targetGs.length) drawSpinArrow(g, net.speed[i]); });
+      netGears.forEach((g, i) => { if (net.connected[i] && (i === 0 || evalRes.targets.includes(i))) drawSpinArrow(g, net.speed[i]); });
     }
   }
 
@@ -1391,6 +1675,7 @@
     if (level.machine === 'clock') drawClockBack();
     if (level.machine === 'drawbridge') drawDrawbridgeBack(t);
     if (level.machine === 'carnival') drawCarnivalBack(t);
+    if (level.machine === 'sawmill') drawSawmillBack(t);
     drawMotor(t);
     if (level.machine === 'windmill') drawWindmillBlades();
     drawPegs(t);
@@ -1398,6 +1683,7 @@
     if (level.machine === 'oilrig') drawOilRigFront();
     if (level.machine === 'drawbridge') drawDrawbridgeFront();
     if (level.machine === 'carnival') drawCarnivalFront(t);
+    if (level.machine === 'sawmill') drawSawmillFront();
     drawDragGhost();
     drawParticles(dt);
   }

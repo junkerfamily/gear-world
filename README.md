@@ -3,7 +3,7 @@
 A web puzzle game: place gears on the pegs to connect the motor to each machine.
 
 - 4 gear sizes, each a different color: Small (red), Medium (yellow), Large (blue), Extra Large (green)
-- 5 levels: The Windmill, The Oil Rig, The Clock Tower, The Drawbridge, The Carnival
+- 7 levels: The Windmill, The Oil Rig, The Clock Tower, The Drawbridge, The Carnival, The Sawmill, The Gold Mine
 
 ## Play locally
 

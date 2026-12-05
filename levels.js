@@ -85,6 +85,28 @@
       needed: { red: 1, yellow: 2, blue: 1, green: 2 },
       hintVisible: true,
     },
+    {
+      id: 6,
+      name: 'The Sawmill',
+      machine: 'sawmill',
+      objective: 'Spin the saw fast enough to cut the logs. You choose the gear that goes on the saw\'s axle!',
+      winText: 'Zzzzip! The saw is slicing through the logs!',
+      slowText: 'The saw is turning, but too slowly to cut! A small gear driven by a bigger one spins faster. Try a smaller gear on the saw.',
+      motor: { x: 130, y: 330 },
+      // No fixed target gear: the player puts a gear on the saw's axle (peg 0).
+      // Saw speed = motor r45 / that gear's radius, so only the Small gear is fast enough.
+      targetPeg: 0,
+      minSpeed: 1.25,
+      pegs: [
+        [609, 246],
+        [244, 368], [371, 323], [481, 276], [594, 350],
+        [391, 396], [520, 434], [522, 329], [649, 299], [318, 273],
+      ],
+      inventory: { red: 1, yellow: 1, blue: 2, green: 3 },
+      needed: { red: 1, yellow: 0, blue: 2, green: 2 },
+      hintVisible: true,
+      requireDir: 0,
+    },
   ];
 
   if (typeof module !== 'undefined' && module.exports) module.exports = LEVELS;

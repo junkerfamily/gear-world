@@ -60,33 +60,48 @@
     return { adj, overlap, speed, parent, order, connected, jammed, conflict, overlapInChain };
   }
 
-  // A level's machine gears, in order: gears[1..n]. Levels either have one
-  // `target` (+ `requireDir`) or a `targets: [{x, y, dir}]` list.
+  // A level's fixed machine gears, in order: gears[1..n]. Levels have one
+  // `target` (+ `requireDir`), a `targets: [{x, y, dir}]` list, or neither
+  // (a `targetPeg` level, where the player puts the machine's gear on a peg).
   function levelTargets(level) {
-    return level.targets || [{ x: level.target.x, y: level.target.y, dir: level.requireDir || 0 }];
+    if (level.targets) return level.targets;
+    if (level.target) return [{ x: level.target.x, y: level.target.y, dir: level.requireDir || 0 }];
+    return [];
   }
 
-  // States: 'win' | 'wrongdir' | 'jammed' | 'disconnected'
-  // `wrong` lists target numbers (0-based) that are connected but turning the wrong way;
-  // `missing` lists targets that aren't connected yet.
+  // Index in `gears` of the gear on the level's `targetPeg` (-1 if empty).
+  function targetIndex(level, gears) {
+    const [px, py] = level.pegs[level.targetPeg];
+    const from = 1 + levelTargets(level).length;
+    for (let i = from; i < gears.length; i++) if (gears[i].x === px && gears[i].y === py) return i;
+    return -1;
+  }
+
+  // States: 'win' | 'wrongdir' | 'tooslow' | 'jammed' | 'disconnected'
+  // `targets` holds each machine gear's index in `gears` (-1 if not placed yet).
+  // `wrong`, `slow` and `missing` list positions in `targets`.
+  // `minSpeed` (optional): machine gears must turn at least this fast (motor = 1).
   function evaluate(level, gears) {
-    const net = computeNetwork(gears);
-    const targets = levelTargets(level);
-    const wrong = [], missing = [];
-    targets.forEach((t, k) => {
-      const i = k + 1;
-      if (!net.connected[i]) missing.push(k);
-      else if (t.dir && Math.sign(net.speed[i]) !== t.dir) wrong.push(k);
+    const net = computeNetwork(gears, level.obstacles);
+    const specs = levelTargets(level).map((t, k) => ({ i: k + 1, dir: t.dir || 0 }));
+    if (level.targetPeg != null) specs.push({ i: targetIndex(level, gears), dir: level.requireDir || 0 });
+    const wrong = [], slow = [], missing = [];
+    specs.forEach((t, k) => {
+      if (t.i < 0 || !net.connected[t.i]) missing.push(k);
+      else if (t.dir && Math.sign(net.speed[t.i]) !== t.dir) wrong.push(k);
+      else if (level.minSpeed && Math.abs(net.speed[t.i]) < level.minSpeed - 1e-9) slow.push(k);
     });
     let state;
     if (net.jammed) state = 'jammed';
     else if (wrong.length) state = 'wrongdir';
     else if (missing.length) state = 'disconnected';
+    else if (slow.length) state = 'tooslow';
     else state = 'win';
-    return { state, net, wrong, missing };
+    const targets = specs.map((t) => t.i);
+    return { state, net, targets, target: targets[0], wrong, slow, missing };
   }
 
-  const api = { GEAR_TYPES, TYPE_ORDER, MESH_TOL, computeNetwork, evaluate, levelTargets };
+  const api = { GEAR_TYPES, TYPE_ORDER, MESH_TOL, computeNetwork, levelTargets, targetIndex, evaluate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();
