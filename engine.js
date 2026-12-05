@@ -60,18 +60,33 @@
     return { adj, overlap, speed, parent, order, connected, jammed, conflict, overlapInChain };
   }
 
-  // States: 'win' | 'wrongdir' | 'jammed' | 'disconnected'
-  function evaluate(level, gears) {
-    const net = computeNetwork(gears);
-    let state;
-    if (net.jammed) state = 'jammed';
-    else if (!net.connected[1]) state = 'disconnected';
-    else if (level.requireDir && Math.sign(net.speed[1]) !== level.requireDir) state = 'wrongdir';
-    else state = 'win';
-    return { state, net };
+  // A level's machine gears, in order: gears[1..n]. Levels either have one
+  // `target` (+ `requireDir`) or a `targets: [{x, y, dir}]` list.
+  function levelTargets(level) {
+    return level.targets || [{ x: level.target.x, y: level.target.y, dir: level.requireDir || 0 }];
   }
 
-  const api = { GEAR_TYPES, TYPE_ORDER, MESH_TOL, computeNetwork, evaluate };
+  // States: 'win' | 'wrongdir' | 'jammed' | 'disconnected'
+  // `wrong` lists target numbers (0-based) that are connected but turning the wrong way;
+  // `missing` lists targets that aren't connected yet.
+  function evaluate(level, gears) {
+    const net = computeNetwork(gears);
+    const targets = levelTargets(level);
+    const wrong = [], missing = [];
+    targets.forEach((t, k) => {
+      const i = k + 1;
+      if (!net.connected[i]) missing.push(k);
+      else if (t.dir && Math.sign(net.speed[i]) !== t.dir) wrong.push(k);
+    });
+    let state;
+    if (net.jammed) state = 'jammed';
+    else if (wrong.length) state = 'wrongdir';
+    else if (missing.length) state = 'disconnected';
+    else state = 'win';
+    return { state, net, wrong, missing };
+  }
+
+  const api = { GEAR_TYPES, TYPE_ORDER, MESH_TOL, computeNetwork, evaluate, levelTargets };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

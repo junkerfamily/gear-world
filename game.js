@@ -159,10 +159,12 @@
   // ---------- Level state ----------
   let levelIdx = 0;
   let level, motorG, targetG;
+  let targetGs = [];        // every machine gear; targetG is the first one
   let placed = [];          // gears on pegs: {peg, type, x, y, r, teeth, angle, offset}
-  let netGears = [];        // [motor, target, ...placed] matching `net` indices
+  let netGears = [];        // [motor, ...targets, ...placed] matching `net` indices
   let net = null;
   let state = 'disconnected';
+  let evalRes = { wrong: [], missing: [] };
   let won = false, overlayShown = false, winTimer = null;
   let showHint = false;
   let selectedType = null;
@@ -174,7 +176,8 @@
     levelIdx = idx;
     level = LEVELS[idx];
     motorG = { x: level.motor.x, y: level.motor.y, r: 45, teeth: 18, angle: 0, offset: 0 };
-    targetG = { x: level.target.x, y: level.target.y, r: 45, teeth: 18, angle: 0, offset: null };
+    targetGs = levelTargets(level).map((t) => ({ x: t.x, y: t.y, r: 45, teeth: 18, angle: 0, offset: null }));
+    targetG = targetGs[0];
     placed = [];
     won = false; overlayShown = false;
     clearTimeout(winTimer);
@@ -214,9 +217,10 @@
   }
 
   function recompute() {
-    netGears = [motorG, targetG, ...placed];
+    netGears = [motorG, ...targetGs, ...placed];
     const prevState = state;
     const res = evaluate(level, netGears);
+    evalRes = res;
     net = res.net;
     state = res.state;
     netGears.forEach((g, i) => { if (!net.connected[i] && i !== 0) g.offset = null; });
@@ -229,7 +233,7 @@
     if (state === 'win' && !won) {
       won = true;
       sfx.win();
-      burst(targetG.x, targetG.y);
+      targetGs.forEach((g) => burst(g.x, g.y));
       if (!progress.done.includes(level.id)) progress.done.push(level.id);
       progress.unlocked = Math.max(progress.unlocked, Math.min(LEVELS.length, level.id + 1));
       saveProgress();
@@ -246,7 +250,7 @@
   function updateStatus() {
     const el = $('status');
     el.className = 'status';
-    const name = { windmill: 'windmill', oilrig: 'pump jack', clock: 'clock', drawbridge: 'drawbridge winch' }[level.machine];
+    const name = { windmill: 'windmill', oilrig: 'pump jack', clock: 'clock', drawbridge: 'drawbridge winch', carnival: 'rides' }[level.machine];
     if (state === 'win') {
       el.textContent = level.winText;
       el.classList.add('good');
@@ -256,10 +260,18 @@
         : 'Jammed! Two gears are overlapping.';
       el.classList.add('bad');
     } else if (state === 'wrongdir') {
-      el.textContent = level.wrongText || 'Wrong way! The clock is running backwards. Try a different route.';
+      const wrong = evalRes.wrong.map((k) => level.targets && level.targets[k]);
+      el.textContent = (wrong.length === 1 && wrong[0] && wrong[0].wrongText)
+        || level.wrongText || 'Wrong way! The clock is running backwards. Try a different route.';
       el.classList.add('bad');
     } else if (placed.length === 0) {
       el.textContent = 'Drag gears from the toolbox onto the pegs.';
+    } else if (level.targets && evalRes.missing.length < level.targets.length) {
+      const names = evalRes.missing.map((k) => level.targets[k].name).join(' and the ');
+      el.textContent = `One ride is running! Now connect the ${names} too.`;
+    } else if (level.targets) {
+      const names = level.targets.map((t) => t.name).join(' and the ');
+      el.textContent = `Keep going! The motor isn't connected to the ${names} yet.`;
     } else {
       el.textContent = `Keep going! The motor isn't connected to the ${name} yet.`;
     }
@@ -490,6 +502,7 @@
     oilrig:   { sky: ['#f7c98b', '#fdeccb'], hill: '#e3b77a', hill2: '#d4a465', ground: '#c99556', dirt: '#9b6f3d' },
     clock:    { sky: ['#a9c6ea', '#e9f1fb'], hill: '#9fb2c9', hill2: '#8a9db6', ground: '#a9a39a', dirt: '#7c766c' },
     drawbridge: { sky: ['#9bb7e0', '#f3e7d3'], hill: '#7fa86d', hill2: '#6b955a', ground: '#5f8f45', dirt: '#6e5338' },
+    carnival: { sky: ['#b9a7ea', '#ffe3d6'], hill: '#a6cf7c', hill2: '#8fbd66', ground: '#74aa4c', dirt: '#8a6a43' },
   };
 
   function drawBackground(t) {
@@ -1009,6 +1022,252 @@
     }
   }
 
+  // Carnival: one motor, two rides. targetGs[0] sits on top of the carousel's
+  // center pole; targetGs[1] drives the Ferris wheel hub with a belt.
+  const CV = { cx: 150, brim: 352, half: 112, deck: 500 };
+  const FW = { hub: { x: 810, y: 190 }, r: 112, cabins: 8 };
+  const RIDE_COLORS = ['#e5484d', '#f5c518', '#3e8ef7', '#2fb35a', '#c05bd8', '#ff8a3d'];
+
+  function drawCarnivalBack(t) {
+    const car = targetGs[0], fw = targetGs[1];
+    const { hub } = FW;
+    // string of pennants between the rides
+    ctx.strokeStyle = 'rgba(90,60,40,0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(300, 40); ctx.quadraticCurveTo(480, 90, 660, 40);
+    ctx.stroke();
+    for (let i = 1; i < 12; i++) {
+      const k = i / 12, x = 300 + 360 * k, y = 40 + 100 * k * (1 - k);
+      ctx.fillStyle = RIDE_COLORS[i % RIDE_COLORS.length];
+      ctx.beginPath();
+      ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.lineTo(x, y + 16 + Math.sin(t * 3 + i) * 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Ferris wheel A-frame
+    ctx.strokeStyle = '#6a4c93';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(hub.x - 92, GROUND - 4); ctx.lineTo(hub.x, hub.y); ctx.lineTo(hub.x + 92, GROUND - 4);
+    ctx.stroke();
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(hub.x - 64, 450); ctx.lineTo(hub.x + 64, 450);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    // drive belt from the gear up to the hub pulley, moving with the gear
+    ctx.strokeStyle = '#3a3a3a';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([10, 6]);
+    ctx.lineDashOffset = -fw.angle * 16;
+    ctx.beginPath();
+    ctx.moveTo(fw.x - 16, fw.y); ctx.lineTo(hub.x - 20, hub.y);
+    ctx.stroke();
+    ctx.lineDashOffset = fw.angle * 16;
+    ctx.beginPath();
+    ctx.moveTo(fw.x + 16, fw.y); ctx.lineTo(hub.x + 20, hub.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+    // housing behind the drive gear
+    ctx.beginPath();
+    ctx.arc(fw.x, fw.y, 54, 0, TAU);
+    ctx.fillStyle = 'rgba(70,45,90,0.45)';
+    ctx.fill();
+
+    // the wheel: rim, spokes, lights (turns with the drive gear)
+    const wa = fw.angle * 0.35;
+    ctx.save();
+    ctx.translate(hub.x, hub.y);
+    ctx.strokeStyle = '#d94f8a';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 12; i++) {
+      const a = wa + i * TAU / 12;
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * FW.r, Math.sin(a) * FW.r);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(0, 0, FW.r, 0, TAU); ctx.stroke();
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, FW.r - 16, 0, TAU); ctx.stroke();
+    for (let i = 0; i < 24; i++) {
+      const a = wa + i * TAU / 24;
+      const on = Math.sin(t * 4 + i * 1.3) > -0.3;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * FW.r, Math.sin(a) * FW.r, 3, 0, TAU);
+      ctx.fillStyle = on ? '#fff6b0' : '#b98aa3';
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(hub.x, hub.y, 20, 0, TAU);
+    ctx.fillStyle = '#6a4c93';
+    ctx.fill();
+    drawBolt(ctx, hub.x, hub.y, 7);
+    // cabins hang straight down from the rim
+    for (let i = 0; i < FW.cabins; i++) {
+      const a = wa + i * TAU / FW.cabins;
+      const px = hub.x + Math.cos(a) * FW.r, py = hub.y + Math.sin(a) * FW.r;
+      const sway = Math.sin(t * 2 + i) * 0.06;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(sway);
+      ctx.strokeStyle = '#4a3a5a';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 8); ctx.stroke();
+      ctx.fillStyle = RIDE_COLORS[i % RIDE_COLORS.length];
+      ctx.beginPath();
+      ctx.moveTo(-15, 8); ctx.lineTo(15, 8); ctx.lineTo(12, 14); ctx.lineTo(-12, 14);
+      ctx.closePath();
+      ctx.fill();
+      roundRect(-13, 14, 26, 16, 5);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillRect(-9, 17, 18, 6);
+      ctx.restore();
+      drawBolt(ctx, px, py, 3);
+    }
+
+    // carousel
+    const { cx, brim, half, deck } = CV;
+    const rot = car.angle * 0.5;
+    // base and deck
+    ctx.fillStyle = '#9b6a3c';
+    ctx.fillRect(cx - half + 4, deck, (half - 4) * 2, GROUND - deck);
+    ctx.beginPath();
+    ctx.ellipse(cx, deck, half, 14, 0, 0, TAU);
+    ctx.fillStyle = '#d9b37a';
+    ctx.fill();
+    ctx.strokeStyle = '#7a5223';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // horses behind the center column
+    carouselHorses(rot, t, false);
+    // center column
+    ctx.fillStyle = '#f0e2c8';
+    ctx.fillRect(cx - 18, brim + 16, 36, deck - brim - 16);
+    ctx.fillStyle = '#e5484d';
+    for (let y = brim + 26; y < deck - 6; y += 22) ctx.fillRect(cx - 18, y, 36, 8);
+    ctx.strokeStyle = '#b08a55';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - 18, brim + 16, 36, deck - brim - 16);
+    // pole up to the gear + gearbox shadow
+    ctx.fillStyle = '#5a4630';
+    ctx.fillRect(cx - 5, car.y, 10, brim - 40 - car.y);
+    ctx.beginPath();
+    ctx.arc(car.x, car.y, 54, 0, TAU);
+    ctx.fillStyle = 'rgba(70,52,30,0.5)';
+    ctx.fill();
+  }
+
+  function carouselHorses(rot, t, front) {
+    const { cx, brim, deck } = CV;
+    const n = 6, R = 88;
+    for (let k = 0; k < n; k++) {
+      const phi = rot + k * TAU / n;
+      const depth = Math.cos(phi);
+      if ((depth >= 0) !== front) continue;
+      const x = cx + Math.sin(phi) * R;
+      const s = 0.78 + 0.22 * (depth + 1) / 2;
+      const bob = Math.sin(rot * 3 + k * 2) * 8;
+      const y = 440 + bob;
+      // which way it's heading across the screen
+      const spin = Math.sign(net.speed[1]) || -1;
+      const facing = (Math.cos(phi) >= 0 ? 1 : -1) * spin;
+      ctx.strokeStyle = '#c8a24a';
+      ctx.lineWidth = 3 * s;
+      ctx.beginPath(); ctx.moveTo(x, brim + 16); ctx.lineTo(x, deck - 4); ctx.stroke();
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(s * facing, s);
+      ctx.globalAlpha = front ? 1 : 0.85;
+      const col = RIDE_COLORS[k % RIDE_COLORS.length];
+      ctx.fillStyle = '#fffaf0';
+      ctx.strokeStyle = '#7a6a55';
+      ctx.lineWidth = 2;
+      // legs
+      ctx.beginPath();
+      ctx.moveTo(-12, 6); ctx.lineTo(-18, 24); ctx.moveTo(-6, 6); ctx.lineTo(-4, 24);
+      ctx.moveTo(10, 6); ctx.lineTo(18, 22); ctx.moveTo(14, 4); ctx.lineTo(24, 16);
+      ctx.stroke();
+      // body, neck, head
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 22, 11, 0, 0, TAU);
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(12, -6); ctx.lineTo(22, -24); ctx.lineTo(34, -20); ctx.lineTo(30, -12); ctx.lineTo(20, -2);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      // mane, tail, saddle
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(14, -10); ctx.lineTo(20, -26); ctx.lineTo(24, -22); ctx.lineTo(18, -6); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-21, -2); ctx.quadraticCurveTo(-34, 0, -30, 14); ctx.lineTo(-24, 4); ctx.closePath(); ctx.fill();
+      ctx.fillRect(-7, -12, 14, 8);
+      ctx.restore();
+    }
+  }
+
+  function drawCarnivalFront(t) {
+    const car = targetGs[0];
+    const { cx, brim, half } = CV;
+    const rot = car.angle * 0.5;
+    carouselHorses(rot, t, true);
+    // canopy: striped cone with a scalloped edge (drawn over the horse poles)
+    for (let i = 0; i < 8; i++) {
+      const x0 = cx - half + i * half / 4, x1 = x0 + half / 4;
+      ctx.fillStyle = i % 2 ? '#fffaf0' : '#e5484d';
+      ctx.beginPath();
+      ctx.moveTo(cx, brim - 52); ctx.lineTo(x1, brim); ctx.lineTo(x0, brim);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc((x0 + x1) / 2, brim, half / 8, 0, Math.PI);
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#9b3a2b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - half, brim); ctx.lineTo(cx, brim - 52); ctx.lineTo(cx + half, brim);
+    ctx.stroke();
+    // lights along the brim
+    for (let i = 0; i <= 8; i++) {
+      ctx.beginPath();
+      ctx.arc(cx - half + i * half / 4, brim, 3.5, 0, TAU);
+      ctx.fillStyle = Math.sin(t * 5 + i) > 0 ? '#fff6b0' : '#f5c518';
+      ctx.fill();
+    }
+    // required directions: a green arrow beside each ride's gear until both are right
+    if (state !== 'win') {
+      levelTargets(level).forEach((tg, k) => drawRequiredArrow(targetGs[k], tg.dir, k === 0 ? Math.PI : Math.PI / 2 - 0.35));
+    }
+  }
+
+  // Green arc beside a gear showing which way it has to turn (+1 = clockwise).
+  function drawRequiredArrow(g, dir, at) {
+    const rr = 62, a0 = at - 0.7, a1 = at + 0.7;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(47,158,85,0.95)';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (dir > 0) ctx.arc(g.x, g.y, rr, a0, a1 - 0.12);
+    else ctx.arc(g.x, g.y, rr, a0 + 0.12, a1);
+    ctx.stroke();
+    const end = dir > 0 ? a1 : a0;
+    ctx.translate(g.x + Math.cos(end) * rr, g.y + Math.sin(end) * rr);
+    ctx.rotate(end + (dir > 0 ? Math.PI / 2 : -Math.PI / 2));
+    ctx.fillStyle = 'rgba(47,158,85,0.95)';
+    ctx.beginPath();
+    ctx.moveTo(10, 0); ctx.lineTo(-6, -9); ctx.lineTo(-6, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
   function hand(x, y, a, len, w, color) {
     ctx.save();
     ctx.translate(x, y);
@@ -1066,7 +1325,7 @@
 
   function styleOf(g) {
     if (g === motorG) return MOTOR_STYLE;
-    if (g === targetG) return TARGET_STYLE;
+    if (targetGs.includes(g)) return TARGET_STYLE;
     return GEAR_TYPES[g.type];
   }
 
@@ -1079,12 +1338,12 @@
         y += Math.cos(t * 63 + i) * 1.5;
       }
       if (net.overlap[i]) outline = '#d64545';
-      else if (state === 'wrongdir' && i === 1) outline = '#d64545';
-      else if (state === 'win' && i === 1) outline = '#2f9e55';
+      else if (state === 'wrongdir' && evalRes.wrong.includes(i - 1)) outline = '#d64545';
+      else if (state === 'win' && i >= 1 && i <= targetGs.length) outline = '#2f9e55';
       drawGear(ctx, x, y, styleOf(g), g.angle, { outline });
     });
     if (!net.jammed) {
-      netGears.forEach((g, i) => { if (net.connected[i] && (i === 0 || i === 1)) drawSpinArrow(g, net.speed[i]); });
+      netGears.forEach((g, i) => { if (net.connected[i] && i <= targetGs.length) drawSpinArrow(g, net.speed[i]); });
     }
   }
 
@@ -1095,7 +1354,7 @@
     if (peg >= 0) {
       const [x, y] = level.pegs[peg];
       // preview: would it mesh or collide?
-      const others = netGears.filter((g) => !(g.peg === peg && g !== motorG && g !== targetG));
+      const others = netGears.filter((g) => !(g.peg === peg && g !== motorG && !targetGs.includes(g)));
       let collide = false, mesh = false;
       for (const g of others) {
         const d = Math.hypot(g.x - x, g.y - y), s = g.r + t.r;
@@ -1131,12 +1390,14 @@
     if (level.machine === 'oilrig') drawOilRigBack();
     if (level.machine === 'clock') drawClockBack();
     if (level.machine === 'drawbridge') drawDrawbridgeBack(t);
+    if (level.machine === 'carnival') drawCarnivalBack(t);
     drawMotor(t);
     if (level.machine === 'windmill') drawWindmillBlades();
     drawPegs(t);
     drawGears(t);
     if (level.machine === 'oilrig') drawOilRigFront();
     if (level.machine === 'drawbridge') drawDrawbridgeFront();
+    if (level.machine === 'carnival') drawCarnivalFront(t);
     drawDragGhost();
     drawParticles(dt);
   }
