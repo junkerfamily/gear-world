@@ -25,6 +25,8 @@
     try { localStorage.setItem(STORE_KEY, JSON.stringify(progress)); } catch (e) { /* ignore */ }
   }
   const progress = loadProgress();
+  // New levels unlock for players who already finished the old last level.
+  progress.unlocked = Math.min(LEVELS.length, Math.max(progress.unlocked, ...progress.done.map((id) => id + 1)));
 
   // ---------- Sound ----------
   let audio = null;
@@ -178,12 +180,12 @@
     clearTimeout(winTimer);
     showHint = level.hintVisible;
     selectedType = null;
-    machine = { barrels: 0, rot: 0, lastAngle: 0 };
+    machine = { barrels: 0, rot: 0, lastAngle: 0, lift: 0 };
     particles = [];
     $('winOverlay').classList.add('hidden');
     $('levelName').textContent = `Level ${level.id}: ${level.name}`;
     $('objective').textContent = level.objective;
-    $('hintBtn').classList.toggle('hidden', level.hintVisible);
+    $('hintBtn').classList.toggle('hidden', level.hintVisible || !!level.noHint);
     $('hintBtn').textContent = 'Show hint';
     buildLevelButtons();
     buildTray();
@@ -244,7 +246,7 @@
   function updateStatus() {
     const el = $('status');
     el.className = 'status';
-    const name = { windmill: 'windmill', oilrig: 'pump jack', clock: 'clock' }[level.machine];
+    const name = { windmill: 'windmill', oilrig: 'pump jack', clock: 'clock', drawbridge: 'drawbridge winch' }[level.machine];
     if (state === 'win') {
       el.textContent = level.winText;
       el.classList.add('good');
@@ -254,7 +256,7 @@
         : 'Jammed! Two gears are overlapping.';
       el.classList.add('bad');
     } else if (state === 'wrongdir') {
-      el.textContent = 'Wrong way! The clock is running backwards. Try a different route.';
+      el.textContent = level.wrongText || 'Wrong way! The clock is running backwards. Try a different route.';
       el.classList.add('bad');
     } else if (placed.length === 0) {
       el.textContent = 'Drag gears from the toolbox onto the pegs.';
@@ -322,7 +324,7 @@
     const last = levelIdx === LEVELS.length - 1;
     $('winTitle').textContent = last ? 'You beat Gear World!' : 'Level complete!';
     $('winText').textContent = last
-      ? 'All three machines are running. More levels coming soon!'
+      ? `All ${['zero', 'one', 'two', 'three', 'four', 'five', 'six'][LEVELS.length] || LEVELS.length} machines are running. More levels coming soon!`
       : level.winText;
     $('nextBtn').textContent = last ? 'Back to level 1' : 'Next level';
     $('winOverlay').classList.remove('hidden');
@@ -464,6 +466,11 @@
       machine.rot += Math.abs(da);
       machine.barrels = Math.floor(machine.rot / TAU);
     }
+    // drawbridge: the winch winds the chain in while it turns the right way
+    if (level.machine === 'drawbridge') {
+      if (state === 'win') machine.lift = Math.min(1, machine.lift + Math.abs(da) * 0.3);
+      else machine.lift = Math.max(0, machine.lift - dt * 0.5);
+    }
   }
 
   function burst(x, y) {
@@ -482,6 +489,7 @@
     windmill: { sky: ['#9fd8f5', '#e6f6ff'], hill: '#9ccc6a', hill2: '#86b957', ground: '#6da544', dirt: '#8a6a43' },
     oilrig:   { sky: ['#f7c98b', '#fdeccb'], hill: '#e3b77a', hill2: '#d4a465', ground: '#c99556', dirt: '#9b6f3d' },
     clock:    { sky: ['#a9c6ea', '#e9f1fb'], hill: '#9fb2c9', hill2: '#8a9db6', ground: '#a9a39a', dirt: '#7c766c' },
+    drawbridge: { sky: ['#9bb7e0', '#f3e7d3'], hill: '#7fa86d', hill2: '#6b955a', ground: '#5f8f45', dirt: '#6e5338' },
   };
 
   function drawBackground(t) {
@@ -862,6 +870,145 @@
     ctx.fill();
   }
 
+  // Drawbridge: the target gear is a winch on the gatehouse. Turning it
+  // counter-clockwise winds the chain in and lifts the bridge over the moat.
+  const DB = { hinge: { x: 682, y: GROUND - 12 }, len: 232, pulley: { x: 694, y: 236 }, moatEnd: 930 };
+
+  function drawDrawbridgeBack(t) {
+    const left = 548, right = 680, top = 74;
+    // moat
+    ctx.fillStyle = '#4a3826';
+    ctx.fillRect(right, GROUND - 8, DB.moatEnd - right, H - GROUND + 8);
+    ctx.fillStyle = '#3d7fb0';
+    ctx.fillRect(right + 4, GROUND + 2, DB.moatEnd - right - 8, H - GROUND);
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      const x = right + 20 + ((i * 47 + t * 18) % (DB.moatEnd - right - 50));
+      ctx.beginPath();
+      ctx.moveTo(x, GROUND + 12);
+      ctx.quadraticCurveTo(x + 8, GROUND + 7, x + 16, GROUND + 12);
+      ctx.stroke();
+    }
+    // gatehouse tower
+    ctx.fillStyle = '#b9b2a6';
+    ctx.fillRect(left, top, right - left, GROUND - top);
+    ctx.strokeStyle = '#7d766b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(left, top, right - left, GROUND - top);
+    ctx.strokeStyle = 'rgba(90,84,76,0.35)';
+    ctx.lineWidth = 1.5;
+    for (let y = top + 26, row = 0; y < GROUND; y += 26, row++) {
+      ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+      for (let x = left + (row % 2 ? 22 : 44); x < right; x += 44) {
+        ctx.beginPath(); ctx.moveTo(x, y - 26); ctx.lineTo(x, y); ctx.stroke();
+      }
+    }
+    // battlements
+    ctx.fillStyle = '#b9b2a6';
+    ctx.strokeStyle = '#7d766b';
+    ctx.lineWidth = 3;
+    for (let x = left - 6; x < right; x += 36) {
+      ctx.fillRect(x, top - 24, 22, 26);
+      ctx.strokeRect(x, top - 24, 22, 26);
+    }
+    // flag
+    const fx = (left + right) / 2;
+    ctx.strokeStyle = '#4a3826';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(fx, top - 24); ctx.lineTo(fx, 8); ctx.stroke();
+    ctx.fillStyle = '#c0392b';
+    ctx.beginPath();
+    ctx.moveTo(fx, 10);
+    ctx.quadraticCurveTo(fx + 20, 4 + Math.sin(t * 4) * 4, fx + 40, 14 + Math.sin(t * 4 + 1) * 3);
+    ctx.lineTo(fx, 30);
+    ctx.closePath();
+    ctx.fill();
+    // gate opening
+    ctx.fillStyle = '#2b2118';
+    ctx.beginPath();
+    ctx.moveTo(586, GROUND); ctx.lineTo(586, 440);
+    ctx.arc(614, 440, 28, Math.PI, 0); ctx.lineTo(642, GROUND);
+    ctx.fill();
+    ctx.strokeStyle = '#5a4630';
+    ctx.lineWidth = 3;
+    for (let x = 594; x < 642; x += 12) { ctx.beginPath(); ctx.moveTo(x, 420); ctx.lineTo(x, GROUND); ctx.stroke(); }
+    // winch housing behind the gear
+    ctx.beginPath();
+    ctx.arc(targetG.x, targetG.y, 54, 0, TAU);
+    ctx.fillStyle = 'rgba(60,45,30,0.55)';
+    ctx.fill();
+    // pulley bracket
+    ctx.fillStyle = '#4a4f55';
+    ctx.fillRect(right - 2, DB.pulley.y - 6, 16, 12);
+    // far bank
+    ctx.fillStyle = THEMES.drawbridge.ground;
+    ctx.fillRect(DB.moatEnd, GROUND - 4, W - DB.moatEnd, 10);
+  }
+
+  function drawDrawbridgeFront() {
+    const a = -machine.lift * (Math.PI / 2 - 0.12);
+    const { hinge, len, pulley } = DB;
+    const tip = { x: hinge.x + Math.cos(a) * len, y: hinge.y + Math.sin(a) * len };
+    // chain: winch drum -> pulley -> bridge tip
+    const drum = { x: targetG.x + 12, y: targetG.y - 10 };
+    ctx.strokeStyle = '#3a3a3a';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    ctx.moveTo(drum.x, drum.y); ctx.lineTo(pulley.x, pulley.y); ctx.lineTo(tip.x, tip.y - 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(targetG.x, targetG.y, 15, 0, TAU);
+    ctx.fillStyle = '#5a4630';
+    ctx.fill();
+    drawBolt(ctx, targetG.x, targetG.y, 5);
+    ctx.beginPath();
+    ctx.arc(pulley.x, pulley.y, 9, 0, TAU);
+    ctx.fillStyle = '#6b737b';
+    ctx.fill();
+    drawBolt(ctx, pulley.x, pulley.y, 3);
+    // bridge deck
+    ctx.save();
+    ctx.translate(hinge.x, hinge.y);
+    ctx.rotate(a);
+    ctx.fillStyle = '#9a6a3c';
+    ctx.strokeStyle = '#5e3d1d';
+    ctx.lineWidth = 2;
+    ctx.fillRect(0, -7, len, 14);
+    ctx.strokeRect(0, -7, len, 14);
+    ctx.beginPath();
+    for (let x = 24; x < len; x += 24) { ctx.moveTo(x, -7); ctx.lineTo(x, 7); }
+    ctx.stroke();
+    ctx.fillStyle = '#3a3a3a';
+    ctx.fillRect(len - 10, -10, 8, 6);
+    ctx.restore();
+    drawBolt(ctx, hinge.x, hinge.y, 5);
+    // which way the winch must turn (counter-clockwise)
+    if (state !== 'win') {
+      // arc under the winch, arrowhead at the counter-clockwise end
+      const rr = 62, a0 = Math.PI / 2 - 0.7, a1 = Math.PI / 2 + 0.7;
+      ctx.strokeStyle = 'rgba(47,158,85,0.95)';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(targetG.x, targetG.y, rr, a0 + 0.12, a1);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+      const ax = targetG.x + Math.cos(a0) * rr, ay = targetG.y + Math.sin(a0) * rr;
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(a0 - Math.PI / 2);
+      ctx.fillStyle = 'rgba(47,158,85,0.95)';
+      ctx.beginPath();
+      ctx.moveTo(10, 0); ctx.lineTo(-6, -9); ctx.lineTo(-6, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function hand(x, y, a, len, w, color) {
     ctx.save();
     ctx.translate(x, y);
@@ -983,11 +1130,13 @@
     if (level.machine === 'windmill') drawWindmillBack();
     if (level.machine === 'oilrig') drawOilRigBack();
     if (level.machine === 'clock') drawClockBack();
+    if (level.machine === 'drawbridge') drawDrawbridgeBack(t);
     drawMotor(t);
     if (level.machine === 'windmill') drawWindmillBlades();
     drawPegs(t);
     drawGears(t);
     if (level.machine === 'oilrig') drawOilRigFront();
+    if (level.machine === 'drawbridge') drawDrawbridgeFront();
     drawDragGhost();
     drawParticles(dt);
   }

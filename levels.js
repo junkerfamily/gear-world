@@ -44,6 +44,26 @@
       hintVisible: false,
       requireDir: 1,
     },
+    {
+      id: 4,
+      name: 'The Drawbridge',
+      machine: 'drawbridge',
+      objective: 'Raise the drawbridge! Lots of pegs, only a few gears, no hints, and the winch must turn the way the arrow shows.',
+      winText: 'The drawbridge is up. The castle is safe!',
+      wrongText: 'Wrong way! The winch is letting the chain out. Try a different route.',
+      motor: { x: 130, y: 300 },
+      target: { x: 613, y: 262 },
+      pegs: [
+        [239, 249], [343, 261], [423, 219], [525, 245],
+        [218, 319], [287, 349], [346, 344], [414, 312], [519, 308],
+        [248, 159], [398, 469], [355, 427],
+      ],
+      inventory: { red: 2, yellow: 2, blue: 1, green: 1 },
+      needed: { red: 1, yellow: 1, blue: 1, green: 1 },
+      hintVisible: false,
+      noHint: true,
+      requireDir: -1,
+    },
   ];
 
   if (typeof module !== 'undefined' && module.exports) module.exports = LEVELS;
