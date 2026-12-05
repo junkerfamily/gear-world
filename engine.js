@@ -60,18 +60,32 @@
     return { adj, overlap, speed, parent, order, connected, jammed, conflict, overlapInChain };
   }
 
-  // States: 'win' | 'wrongdir' | 'jammed' | 'disconnected'
-  function evaluate(level, gears) {
-    const net = computeNetwork(gears);
-    let state;
-    if (net.jammed) state = 'jammed';
-    else if (!net.connected[1]) state = 'disconnected';
-    else if (level.requireDir && Math.sign(net.speed[1]) !== level.requireDir) state = 'wrongdir';
-    else state = 'win';
-    return { state, net };
+  // Index of the machine's gear in `gears`. Normally gears[1] is a fixed target
+  // gear. A level with `targetPeg` instead lets the player put any gear on that
+  // peg (e.g. the saw's axle), so the target is whichever gear sits there (-1 if none).
+  function targetIndex(level, gears) {
+    if (level.targetPeg == null) return 1;
+    const [px, py] = level.pegs[level.targetPeg];
+    for (let i = 1; i < gears.length; i++) if (gears[i].x === px && gears[i].y === py) return i;
+    return -1;
   }
 
-  const api = { GEAR_TYPES, TYPE_ORDER, MESH_TOL, computeNetwork, evaluate };
+  // States: 'win' | 'wrongdir' | 'tooslow' | 'jammed' | 'disconnected'
+  // `minSpeed` (optional): the machine gear must turn at least this fast
+  // (motor = 1). Returns the target gear's index as `target`.
+  function evaluate(level, gears) {
+    const net = computeNetwork(gears);
+    const target = targetIndex(level, gears);
+    let state;
+    if (net.jammed) state = 'jammed';
+    else if (target < 0 || !net.connected[target]) state = 'disconnected';
+    else if (level.requireDir && Math.sign(net.speed[target]) !== level.requireDir) state = 'wrongdir';
+    else if (level.minSpeed && Math.abs(net.speed[target]) < level.minSpeed - 1e-9) state = 'tooslow';
+    else state = 'win';
+    return { state, net, target };
+  }
+
+  const api = { GEAR_TYPES, TYPE_ORDER, MESH_TOL, computeNetwork, targetIndex, evaluate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();
