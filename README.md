@@ -3,7 +3,7 @@
 A web puzzle game: place gears on the pegs to connect the motor to each machine.
 
 - 4 gear sizes, each a different color: Small (red), Medium (yellow), Large (blue), Extra Large (green)
-- 4 levels: The Windmill, The Oil Rig, The Clock Tower, The Drawbridge
+- 5 levels: The Windmill, The Oil Rig, The Clock Tower, The Drawbridge, The Carnival
 
 ## Play locally
 
@@ -15,7 +15,7 @@ Then open http://localhost:8742.
 
 ## Adding levels
 
-Levels live in `levels.js`. After editing, check every level is solvable:
+Levels live in `levels.js`. A level can power several machines at once with a `targets` list (see The Carnival). After editing, check every level has exactly one minimal solution:
 
 ```bash
 node tools/check-levels.js

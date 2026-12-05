@@ -64,6 +64,27 @@
       noHint: true,
       requireDir: -1,
     },
+    {
+      id: 5,
+      name: 'The Carnival',
+      machine: 'carnival',
+      objective: 'One motor, two rides! Branch your gears so the carousel and the Ferris wheel both turn the way their arrows show.',
+      winText: 'Both rides are running. Step right up!',
+      wrongText: 'Wrong way! Both rides are running backwards.',
+      motor: { x: 480, y: 410 },
+      // gears[1] is the carousel, gears[2] is the Ferris wheel drive.
+      targets: [
+        { x: 150, y: 240, dir: -1, name: 'carousel', wrongText: 'Wrong way! The carousel is spinning backwards. Try a different route.' },
+        { x: 810, y: 425, dir: 1, name: 'Ferris wheel', wrongText: 'Wrong way! The Ferris wheel is turning backwards. Try a different route.' },
+      ],
+      pegs: [
+        [575, 337], [449, 288], [340, 208], [222.03, 186.04], [695, 343], [767.16, 363.44],
+        [690.27, 432.99], [407, 367], [222, 96], [369, 455],
+      ],
+      inventory: { red: 1, yellow: 2, blue: 2, green: 3 },
+      needed: { red: 1, yellow: 2, blue: 1, green: 2 },
+      hintVisible: true,
+    },
   ];
 
   if (typeof module !== 'undefined' && module.exports) module.exports = LEVELS;
